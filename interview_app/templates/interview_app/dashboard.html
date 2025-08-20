@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Recruiter Dashboard</title>
+    <style>
+        :root {
+            --primary-color: #007bff;
+            --success-color: #28a745;
+            --info-color: #17a2b8;
+            --danger-color: #dc3545;
+        }
+        body {
+            font-family: system-ui, sans-serif;
+            margin: 0;
+            background-color: #f0f2f5;
+            color: #333;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 2em auto;
+            background: white;
+            padding: 2em;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #343a40;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 1em;
+            margin-bottom: 2em;
+        }
+        .header-actions a {
+            text-decoration: none;
+        }
+        .btn {
+            display: inline-block;
+            padding: 0.8em 1.5em;
+            border-radius: 5px;
+            text-align: center;
+            cursor: pointer;
+            border: none;
+            font-size: 1em;
+            font-weight: 500;
+            text-decoration: none;
+            color: white;
+        }
+        .btn-success {
+            background-color: var(--success-color);
+        }
+        .header-user {
+            font-size: 0.9em;
+            color: #6c757d;
+        }
+        .header-user a {
+            color: var(--primary-color);
+            text-decoration: none;
+            font-weight: bold;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 1em;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+            vertical-align: middle;
+        }
+        th {
+            background-color: #f8f9fa;
+            font-size: 0.9em;
+            text-transform: uppercase;
+            color: #6c757d;
+        }
+        tr:hover {
+            background-color: #f1f1f1;
+        }
+        .report-link {
+            color: var(--primary-color);
+            font-weight: bold;
+            text-decoration: none;
+        }
+        .status-badge {
+            padding: 0.3em 0.8em;
+            border-radius: 12px;
+            font-size: 0.8em;
+            font-weight: bold;
+            color: white;
+        }
+        .status-scheduled { background-color: var(--info-color); }
+        .status-completed { background-color: var(--success-color); }
+        .status-expired { background-color: var(--danger-color); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h1>Recruiter Dashboard</h1>
+        <div class="header-actions">
+            <a href="{% url 'create_invite' %}" class="btn btn-success" style="margin-right: 1em;">+ New Interview Invite</a>
+            <span class="header-user">Welcome, {{ user.username }}. <a href="{% url 'logout' %}">Logout</a></span>
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Candidate Name</th>
+                <th>Scheduled At</th>
+                <th>Status</th>
+                <th>Overall Score</th>
+                <th>Report</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for session in sessions %}
+            <tr>
+                <td>{{ session.candidate_name }}</td>
+                <td>{{ session.scheduled_at|date:"Y-m-d H:i" }}</td>
+                <td>
+                    {% if session.status == 'COMPLETED' %}
+                        <span class="status-badge status-completed">Completed</span>
+                    {% elif session.status == 'EXPIRED' %}
+                        <span class="status-badge status-expired">Not Attended</span>
+                    {% else %}
+                        <span class="status-badge status-scheduled">Scheduled</span>
+                    {% endif %}
+                </td>
+                <td>
+                    {% if session.status == 'COMPLETED' %}
+                        <strong>{{ session.overall_performance_score|default:"N/A" }} / 10</strong>
+                    {% else %}
+                        -
+                    {% endif %}
+                </td>
+                <td>
+                    {% if session.status != 'EXPIRED' %}
+                        <a href="{% url 'interview_report' session.id %}" class="report-link">View Full Report</a>
+                    {% else %}
+                        -
+                    {% endif %}
+                </td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="5" style="text-align: center; padding: 2em;">
+                    No interview sessions have been created yet. Click "New Interview Invite" to begin.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+</body>
+</html>

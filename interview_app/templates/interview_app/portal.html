@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Interview Portal</title>
+    {% load static %}
+    <style>
+        :root { --primary-color: #007bff; --success-color: #28a745; --danger-color: #dc3545; }
+        body { font-family: system-ui, sans-serif; line-height: 1.6; padding: 1em; background-color: #f0f2f5; }
+        .container { max-width: 1200px; margin: auto; }
+        .card { background-color: #fff; padding: 2.5em; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h1, h2, h3 { color: #343a40; }
+        .btn { display: inline-block; padding: 0.8em 1.5em; border-radius: 5px; text-align: center; cursor: pointer; border: none; font-size: 1em; font-weight: 500; }
+        .submit-btn { background-color: var(--primary-color); color: white; width: 100%; font-size: 1.1em; }
+        .done-btn { background-color: var(--success-color); color: white; margin-top: 1em; }
+        .cancel-btn { background-color: #6c757d; color: white; }
+        .portal-layout { display: flex; gap: 2em; }
+        .interview-main { flex: 3; }
+        .proctoring-sidebar { flex: 1; }
+        #camera-check-feed, #proctoring-feed { width: 100%; height: auto; border-radius: 6px; background-color: #000; aspect-ratio: 4 / 3; }
+        #verification-feed { width: 100%; max-width: 640px; height: auto; border-radius: 6px; background-color: #000; aspect-ratio: 4 / 3; }
+        .timer-display { font-size: 2.5em; font-weight: bold; text-align: center; margin: 1em 0; }
+        .warnings-list { list-style: none; padding: 0; }
+        .warnings-list li { background-color: var(--danger-color); color: white; padding: 0.5em 1em; border-radius: 20px; margin-bottom: 0.5em; text-align: center; font-weight: bold; font-size: 0.9em; }
+        .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.75); display: none; justify-content: center; align-items: center; z-index: 1000; }
+        .modal-content { background: white; padding: 2em; border-radius: 8px; text-align: center; max-width: 500px; }
+        .modal-content h2 { color: var(--danger-color); }
+        label { display: block; margin-bottom: 0.5em; font-weight: bold; }
+        select, textarea, input[type="file"], input[type="text"] { width: 100%; padding: 0.5em; margin-bottom: 1em; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        #question-category { font-size: 0.9em; font-weight: bold; color: #6c757d; text-transform: uppercase; margin-bottom: 0.5em; }
+        #question-text { font-size: 1.5em; }
+        #transcription-box { margin-top: 2em; padding: 1em; background-color: #f8f9fa; border-radius: 6px; min-height: 50px; }
+        .error { color: var(--danger-color); }
+    </style>
+</head>
+<body>
+<div class="container">
+    {% if interview_started %}
+        {{ questions_data|json_script:"questions-data" }}
+        <div id="camera-check-screen" class="card">
+            <h1>Camera & System Check</h1>
+            <p>Please allow camera access. We are making sure everything is ready.</p>
+            <img id="camera-check-feed" src="" alt="Camera feed">
+            <p id="camera-check-status" style="font-weight: bold;"></p>
+        </div>
+
+        <div id="id-verification-screen" class="card" style="display: none; text-align: center;">
+            <h1>ID Verification</h1>
+            <p>Please hold your ID card next to your face so both are clearly visible in the frame.</p>
+            <video id="verification-feed" autoplay playsinline></video>
+            <button id="capture-id-btn" class="btn submit-btn" style="margin-top: 1em; max-width: 640px;">Capture & Verify ID</button>
+            <p id="id-verification-status" style="font-weight: bold; margin-top: 1em;"></p>
+        </div>
+        
+        <div class="portal-layout" data-session-id="{{ interview_session_id }}" style="display: none;">
+            <div class="interview-main">
+                <div id="question-container"></div>
+                <div id="thinking-timer" class="timer-display" style="display:none;"></div>
+                <div id="answering-timer" class="timer-display" style="display:none;"></div>
+                <div id="review-timer-display" class="timer-display" style="display:none;"></div>
+                <button id="done-btn" class="btn done-btn" style="display:none;">I'm Done Answering</button>
+                <div id="transcription-box"></div>
+            </div>
+            <div class="proctoring-sidebar">
+                <h2>Proctoring</h2>
+                <img id="proctoring-feed" src="" alt="Loading...">
+                <h3>Warnings</h3>
+                <ul id="warnings-list" class="warnings-list"></ul>
+            </div>
+        </div>
+    {% else %}
+        <div class="card">
+            <h1>Invalid Interview Link</h1>
+            <p>This interview link is either incorrect or has expired. Please use the unique link that was sent to your email. If you are a recruiter, please <a href="{% url 'login' %}">log in</a> to create a new interview invitation from your dashboard.</p>
+        </div>
+    {% endif %}
+</div>
+<div id="termination-modal" class="modal-overlay">
+    <div class="modal-content">
+        <h2>Absence Detected</h2>
+        <p>The interview will be terminated if you do not return.</p>
+        <div id="termination-timer" class="timer-display"></div>
+        <button id="cancel-termination-btn" class="btn cancel-btn">I'm Back</button>
+    </div>
+</div>
+
+<script>
+    const SESSION_KEY = "{{ session_key }}";
+    const MOVE_TO_NEXT_AUDIO_URL = "{{ move_to_next_audio_url }}";
+
+    let interviewEnded = false;
+    let questionStartTime; 
+    let verificationStream;
+    const portalLayout = document.querySelector('.portal-layout');
+    const INTERVIEW_SESSION_ID = portalLayout ? portalLayout.dataset.sessionId : null;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementById('camera-check-screen')) {
+            runCameraCheck();
+        }
+        document.getElementById('capture-id-btn')?.addEventListener('click', runIdVerification);
+    });
+
+    async function runCameraCheck() {
+        const statusEl = document.getElementById('camera-check-status');
+        const feedEl = document.getElementById('camera-check-feed');
+        statusEl.innerText = "Initializing camera...";
+        try {
+            const response = await fetch(`/check_camera/?session_key=${SESSION_KEY}`);
+            if (!response.ok) { const errData = await response.json(); throw new Error(errData.message || "Server error."); }
+            const data = await response.json();
+            if (data.status !== 'ok') { throw new Error(data.message); }
+            statusEl.innerText = "Camera detected. Waiting for video stream...";
+            feedEl.src = `/video_feed/?session_key=${SESSION_KEY}&t=${new Date().getTime()}`;
+            
+            feedEl.onload = async () => {
+                statusEl.innerText = "Camera check successful!";
+                try {
+                    console.log("Releasing backend camera stream...");
+                    await fetch("{% url 'release_camera' %}", {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ session_key: SESSION_KEY })
+                    });
+                    console.log("Backend camera released.");
+                } catch (e) {
+                    console.error("Could not release backend camera, but proceeding anyway:", e);
+                }
+                setTimeout(() => {
+                    document.getElementById('camera-check-screen').style.display = 'none';
+                    document.getElementById('id-verification-screen').style.display = 'block';
+                    startVerificationCamera();
+                }, 1000);
+            };
+            feedEl.onerror = () => { throw new Error("Could not display video feed."); };
+        } catch (err) {
+            statusEl.innerText = `Error: ${err.message}`;
+            statusEl.style.color = "red";
+        }
+    }
+    
+    function startVerificationCamera() {
+        const videoEl = document.getElementById('verification-feed');
+        navigator.mediaDevices.getUserMedia({ video: true })
+            .then(stream => {
+                verificationStream = stream;
+                videoEl.srcObject = stream;
+            })
+            .catch(err => {
+                document.getElementById('id-verification-status').innerText = "Error: Could not access camera.";
+            });
+    }
+
+    async function runIdVerification() {
+        const statusEl = document.getElementById('id-verification-status');
+        const videoEl = document.getElementById('verification-feed');
+        statusEl.innerText = "Processing, please hold still...";
+        statusEl.style.color = 'inherit';
+        
+        const canvas = document.createElement('canvas');
+        canvas.width = videoEl.videoWidth;
+        canvas.height = videoEl.videoHeight;
+        canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+        const imageDataUrl = canvas.toDataURL('image/jpeg');
+        const formData = new FormData();
+        formData.append('session_id', INTERVIEW_SESSION_ID);
+        formData.append('image_data', imageDataUrl);
+            
+        try {
+            const response = await fetch("{% url 'verify_id' %}", { method: 'POST', body: formData });
+            const result = await response.json();
+            if (result.status === 'success') {
+                statusEl.innerText = "Verification Successful! The interview will begin shortly.";
+                statusEl.style.color = 'green';
+                if (verificationStream) { verificationStream.getTracks().forEach(track => track.stop()); }
+                setTimeout(() => {
+                    document.getElementById('id-verification-screen').style.display = 'none';
+                    document.querySelector('.portal-layout').style.display = 'flex';
+                    runInterview();
+                }, 2000);
+            } else {
+                throw new Error(result.message || "Verification failed. Please try again.");
+            }
+        } catch (err) {
+            statusEl.innerText = `Error: ${err.message}`;
+            statusEl.style.color = 'red';
+        }
+    }
+
+    let allQuestions = []; let currentQuestionIndex = -1;
+    let thinkingTimer, answeringTimer, reviewInterval, setupInterval, proctoringInterval, noAnswerTimeout;
+    const SETUP_TIME = 10, THINKING_TIME = 20, ANSWERING_TIME = 60, REVIEW_TIME = 10, TERMINATION_TIME = 60;
+    let hasStartedSpeaking = false, isTerminationWarningVisible = false, terminationWarningInterval = null;
+    let mediaRecorder, audioChunks = [], currentAudio = new Audio(), moveNextAudio = new Audio(MOVE_TO_NEXT_AUDIO_URL), audioContext, micSource, scriptProcessor;
+    let silenceDetector = { counter: 0, threshold: 39 }; // Approx. 10s of silence (39 * 256ms buffer)
+
+    function formatTime(s) {
+        if (s < 0) s = 0;
+        const m = Math.floor(s / 60); s %= 60;
+        return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
+
+    function runInterview() {
+        startProctoringMonitors();
+        let timeLeft = SETUP_TIME;
+        document.getElementById('question-container').innerHTML = `<div id="question-category">Please Prepare</div><p id="question-text">The first question will start in ${timeLeft} seconds.</p>`;
+        setupInterval = setInterval(() => {
+            timeLeft--;
+            document.getElementById('question-text').innerText = `The first question will start in ${timeLeft} seconds.`;
+            if (timeLeft <= 0) { clearInterval(setupInterval); startFirstQuestion(); }
+        }, 1000);
+    }
+
+    function startFirstQuestion() {
+        try {
+            const questionsDataEl = document.getElementById('questions-data');
+            allQuestions = questionsDataEl ? JSON.parse(questionsDataEl.textContent) : [];
+        } catch (e) { console.error("Could not parse questions data:", e); allQuestions = []; }
+        if (Array.isArray(allQuestions) && allQuestions.length > 0) nextQuestion();
+        else endInterview();
+    }
+
+    function nextQuestion() {
+        if (interviewEnded) return;
+        stopRecordingAndProcessing();
+        clearTimeout(noAnswerTimeout);
+        clearInterval(thinkingTimer); clearInterval(answeringTimer); clearInterval(reviewInterval);
+        
+        hasStartedSpeaking = false;
+        silenceDetector.counter = 0;
+
+        document.getElementById('thinking-timer').style.display = 'none';
+        document.getElementById('answering-timer').style.display = 'none';
+        document.getElementById('done-btn').style.display = 'none';
+        document.getElementById('review-timer-display').style.display = 'none';
+        currentQuestionIndex++;
+        if (currentQuestionIndex >= allQuestions.length) { endInterview(); return; }
+        const q = allQuestions[currentQuestionIndex];
+        if (q && q.text && q.type) {
+            document.getElementById('question-container').innerHTML = `<div id="question-category">${q.type}</div><p id="question-text">${q.text}</p><button id="speak-btn" style="display:inline-block;" class="btn"> Replay Question</button>`;
+            document.getElementById('speak-btn').addEventListener('click', () => currentAudio.play());
+            document.getElementById('transcription-box').innerHTML = "<i>The question will be read now...</i>";
+            currentAudio.src = q.audio_url;
+            currentAudio.play().catch(e => console.error(e));
+            currentAudio.onended = () => {
+                questionStartTime = new Date(); 
+                startThinkingPhase();
+            };
+        } else { setTimeout(nextQuestion, 3000); }
+    }
+
+    function startThinkingPhase() {
+        if (interviewEnded) return;
+        startRecordingAndMonitoring();
+        let timeLeft = THINKING_TIME;
+        const timer = document.getElementById('thinking-timer');
+        timer.style.display = 'block';
+        timer.innerText = `Time to think: ${formatTime(timeLeft)}`;
+        thinkingTimer = setInterval(() => {
+            timeLeft--;
+            timer.innerText = `Time to think: ${formatTime(timeLeft)}`;
+            if (timeLeft < 0) { 
+                clearInterval(thinkingTimer);
+                if (!hasStartedSpeaking) {
+                    startAnswerGracePeriod();
+                }
+            }
+        }, 1000);
+    }
+
+    function startAnswerGracePeriod() {
+        if (interviewEnded || hasStartedSpeaking) return;
+        document.getElementById('thinking-timer').style.display = 'none';
+        document.getElementById('transcription-box').innerHTML = "<i>Please begin speaking now... You have 15 seconds.</i>";
+        // Set a 15-second timeout. If the user doesn't speak, force the next question.
+        noAnswerTimeout = setTimeout(forceNextQuestion, 15000);
+    }
+
+    function forceNextQuestion() {
+        if (interviewEnded || hasStartedSpeaking) return;
+        console.log("No answer detected in 15 seconds. Forcing next question.");
+        clearTimeout(noAnswerTimeout);
+        stopRecordingAndProcessing(); // Stop the (empty) recording
+        moveNextAudio.play();
+        moveNextAudio.onended = () => {
+            // Wait for audio to finish before moving on
+            nextQuestion();
+        };
+    }
+
+    function startAnsweringPhase() {
+        if (hasStartedSpeaking || interviewEnded) return;
+        
+        // Key step: cancel the no-answer timeout because the user has started speaking.
+        clearTimeout(noAnswerTimeout);
+        
+        hasStartedSpeaking = true;
+        clearInterval(thinkingTimer);
+        document.getElementById('thinking-timer').style.display = 'none';
+        document.getElementById('transcription-box').innerHTML = "<i>Recording...</i>";
+
+        let timeLeft = ANSWERING_TIME;
+        const timer = document.getElementById('answering-timer');
+        timer.style.display = 'block';
+        document.getElementById('done-btn').style.display = 'block';
+        
+        answeringTimer = setInterval(() => {
+            timer.innerText = `Time to answer: ${formatTime(timeLeft)}`;
+            timeLeft--;
+            if (timeLeft < 0) {
+                // Time's up, move to the next step
+                moveToReviewPhase();
+            }
+        }, 1000);
+    }
+
+    function moveToReviewPhase() {
+        if (interviewEnded) return;
+        clearInterval(answeringTimer);
+        clearTimeout(noAnswerTimeout);
+        document.getElementById('answering-timer').style.display = 'none';
+        document.getElementById('done-btn').style.display = 'none';
+        stopRecordingAndProcessing();
+    }
+    
+    function startReviewTimer() {
+        if (interviewEnded) return;
+        let timeLeft = REVIEW_TIME;
+        const review = document.getElementById('review-timer-display');
+        review.style.display = 'block';
+        reviewInterval = setInterval(() => {
+            review.innerText = `Next question in ${timeLeft}...`;
+            timeLeft--;
+            if (timeLeft < 0) { clearInterval(reviewInterval); nextQuestion(); }
+        }, 1000);
+    }
+    
+    function endInterview() {
+        if (interviewEnded) return;
+        interviewEnded = true;
+        console.log("Ending interview. Stopping all timers and intervals.");
+        clearTimeout(noAnswerTimeout);
+        clearInterval(proctoringInterval); clearInterval(setupInterval); clearInterval(thinkingTimer);
+        clearInterval(answeringTimer); clearInterval(reviewInterval); clearInterval(terminationWarningInterval);
+        
+        fetch("{% url 'end_interview_session' %}", { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_key: SESSION_KEY }), keepalive: true })
+            .catch(err => console.error("Error in end_session fetch (ignoring):", err))
+            .finally(() => { console.log("Redirecting to the 'Thank You' page."); window.location.href = "{% url 'interview_complete' %}"; });
+    }
+
+    async function startRecordingAndMonitoring() {
+        if (interviewEnded) return;
+        audioChunks = [];
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+            mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+            mediaRecorder.onstop = sendAudioToServer;
+            mediaRecorder.start();
+            
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            micSource = audioContext.createMediaStreamSource(stream);
+            scriptProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+            
+            scriptProcessor.onaudioprocess = e => {
+                const input = e.inputBuffer.getChannelData(0);
+                let sum = 0.0;
+                for (let i = 0; i < input.length; ++i) { sum += input[i] * input[i]; }
+                const volume = Math.sqrt(sum / input.length);
+
+                if (volume > 0.015) { // Threshold for speech
+                    if (!hasStartedSpeaking) {
+                        startAnsweringPhase();
+                    }
+                    if (hasStartedSpeaking) {
+                        // If speech is detected, reset the silence counter.
+                        silenceDetector.counter = 0;
+                    }
+                } else {
+                    // If silent, increment the counter, but only if we're in the answering phase.
+                    if (hasStartedSpeaking) {
+                        silenceDetector.counter++;
+                    }
+                }
+
+                // Check if the silence threshold has been met (approx. 10 seconds).
+                if (silenceDetector.counter > silenceDetector.threshold) {
+                    if (!interviewEnded) {
+                       console.log("10 seconds of silence detected. Moving to review phase.");
+                       moveToReviewPhase();
+                       silenceDetector.counter = 0; // Reset to prevent multiple triggers
+                    }
+                }
+            };
+            micSource.connect(scriptProcessor);
+            scriptProcessor.connect(audioContext.destination);
+        } catch (err) {
+            document.getElementById('transcription-box').innerHTML = `<span class="error">Microphone access denied.</span>`;
+        }
+    }
+
+    function stopRecordingAndProcessing() {
+        if (mediaRecorder && mediaRecorder.state === "recording") { mediaRecorder.stop(); }
+        if (audioContext) { audioContext.close().catch(e => {}); audioContext = null; }
+    }
+
+    async function sendAudioToServer() {
+        const box = document.getElementById('transcription-box');
+        const blob = new Blob(audioChunks, { type: 'audio/webm' });
+        if (blob.size < 1024) { box.innerHTML = "<i>No answer recorded.</i>"; startReviewTimer(); return; }
+        box.innerHTML = "<i>Processing...</i>";
+        const fd = new FormData();
+        fd.append('audio_data', blob);
+        fd.append('question_index', currentQuestionIndex);
+        fd.append('session_id', INTERVIEW_SESSION_ID);
+        const responseTime = (new Date() - questionStartTime) / 1000;
+        fd.append('response_time', responseTime);
+        try {
+            const res = await fetch("{% url 'transcribe_audio' %}", { method: 'POST', body: fd });
+            if (!res.ok) { const err = await res.json(); throw new Error(err.error || `Server Error ${res.status}`); }
+            const result = await res.json();
+            box.innerHTML = `<strong>Your Answer:</strong> ${result.text || "No speech was detected."}`;
+            
+            if (result.follow_up_question) {
+                console.log("Follow-up question received. Splicing into queue.", result.follow_up_question);
+                allQuestions.splice(currentQuestionIndex + 1, 0, result.follow_up_question);
+            }
+        } catch (err) {
+            box.innerHTML = `<span class="error"><strong>Transcription Error:</strong> ${err.message}</span>`;
+        } finally {
+            startReviewTimer();
+        }
+    }
+
+    function showTerminationWarning() {
+        if (isTerminationWarningVisible || interviewEnded) return;
+        isTerminationWarningVisible = true;
+        document.getElementById('termination-modal').style.display = 'flex';
+        let timeLeft = TERMINATION_TIME;
+        const timer = document.getElementById('termination-modal').querySelector('.timer-display');
+        terminationWarningInterval = setInterval(() => {
+            timer.innerText = `Terminating in: ${formatTime(timeLeft)}`;
+            timeLeft--;
+            if (timeLeft < 0) endInterview();
+        }, 1000);
+    }
+
+    function hideTerminationWarning() {
+        if (!isTerminationWarningVisible) return;
+        isTerminationWarningVisible = false;
+        clearInterval(terminationWarningInterval);
+        document.getElementById('termination-modal').style.display = 'none';
+    }
+
+    function startProctoringMonitors() {
+        document.getElementById('proctoring-feed').src = `/video_feed/?session_key=${SESSION_KEY}&t=${new Date().getTime()}`;
+        let lastWarningState = {};
+        proctoringInterval = setInterval(async () => {
+            if(interviewEnded) return;
+            try {
+                const res = await fetch(`/status/?session_key=${SESSION_KEY}`);
+                const warnings = await res.json();
+                if (warnings.no_person_warning_active) showTerminationWarning();
+                else hideTerminationWarning();
+                const list = document.getElementById('warnings-list');
+                list.innerHTML = '';
+                let newWarning = false;
+                for (const [key, value] of Object.entries(warnings)) {
+                    if (value === true && key !== 'no_person_warning_active' && key !== 'no_person' && key !== 'excessive_noise' && key !== 'multiple_speakers' && key !== 'excessive_movement') {
+                        const li = document.createElement('li');
+                        li.textContent = key.replace(/_/g, ' ').toUpperCase();
+                        list.appendChild(li);
+                        if (!lastWarningState[key]) newWarning = true;
+                    }
+                }
+                if (newWarning) { try { document.getElementById('warning-sound').play(); } catch (e) {} }
+                lastWarningState = warnings;
+            } catch (e) {}
+        }, 2500);
+        document.getElementById('done-btn').addEventListener('click', moveToReviewPhase);
+        document.getElementById('cancel-termination-btn').addEventListener('click', hideTerminationWarning);
+        document.addEventListener('visibilitychange', () => {
+            fetch("{% url 'report_tab_switch' %}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: document.visibilityState, session_key: SESSION_KEY }),
+                keepalive: true
+            });
+        });
+    }
+</script>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ page_title|default:"Interview Link Status" }}</title>
+    <style>
+        :root { --danger-color: #dc3545; }
+        body {
+            font-family: system-ui, sans-serif;
+            margin: 2em;
+            background-color: #f0f2f5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 90vh;
+        }
+        .container {
+            max-width: 600px;
+            margin: auto;
+            background: white;
+            padding: 2.5em;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        h1 {
+            color: var(--danger-color);
+            border-bottom: 1px solid #eee;
+            padding-bottom: 0.5em;
+            margin-top: 0;
+        }
+        p {
+            color: #333;
+            font-size: 1.1em;
+            line-height: 1.6;
+        }
+        #countdown-container {
+            margin-top: 1.5em;
+            padding: 1em;
+            background-color: #e9ecef;
+            border-radius: 6px;
+        }
+        #countdown-container h3 {
+            margin: 0 0 0.5em 0;
+            padding: 0;
+            color: #495057;
+            font-size: 1em;
+            border: none;
+        }
+        .scheduled-time {
+            font-weight: bold;
+            display: block;
+            margin-top: 0.5em;
+            font-size: 1.2em;
+        }
+        .countdown-timer {
+            font-size: 1.8em; 
+            font-weight: bold; 
+            margin: 0;
+            color: #007bff;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>{{ page_title|default:"Interview Link Status" }}</h1>
+    
+    {% if error %}
+        <p>{{ error }}</p>
+    {% endif %}
+
+    {% if scheduled_time_str %}
+        <p class="scheduled-time">{{ scheduled_time_str }}</p>
+    {% endif %}
+
+    <!-- This container will be populated by JavaScript if a countdown is needed -->
+    {% if start_time_iso %}
+        <div id="countdown-container"></div>
+    {% endif %}
+    
+    <p>Please contact the recruiter if you believe this is a mistake.</p>
+</div>
+
+<script>
+    // This script will only run if the backend provides a start time.
+    const startTimeISO = "{{ start_time_iso|default:'' }}";
+    
+    if (startTimeISO) {
+        const countdownContainer = document.getElementById('countdown-container');
+        const targetDate = new Date(startTimeISO).getTime();
+
+        const countdownInterval = setInterval(() => {
+            const now = new Date().getTime();
+            const distance = targetDate - now;
+
+            // When the countdown ends
+            if (distance <= 0) {
+                clearInterval(countdownInterval);
+                countdownContainer.innerHTML = "<h3>The interview is starting now!</h3><p>Reloading the page...</p>";
+                // Automatically reload the page after 2 seconds
+                setTimeout(() => {
+                    window.location.reload();
+                }, 2000); 
+                return;
+            }
+
+            // Calculate time parts
+            const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+            const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+            // Build the countdown string
+            let countdownText = "<h3>Starts in:</h3><p class='countdown-timer'>";
+            if (days > 0) {
+                countdownText += `${days}d ${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            } else {
+                countdownText += `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            }
+            countdownText += "</p>";
+            
+            // Update the HTML
+            countdownContainer.innerHTML = countdownText;
+        }, 1000);
+    }
+</script>
+
+</body>
+</html>
